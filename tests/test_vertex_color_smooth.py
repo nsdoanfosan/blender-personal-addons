@@ -286,6 +286,33 @@ class BlenderTests(unittest.TestCase):
                     np.testing.assert_allclose(actual[selected, 1], 2 / 3, atol=.008)
                     self.mesh.color_attributes.remove(self.mesh.color_attributes['QA_Color'])
 
+    def test_mirror_preview_updates_color_and_positions_in_edit_mode(self):
+        self.attribute('CORNER', 'BYTE_COLOR')
+        mirror = self.obj.modifiers.new('Mirror', 'MIRROR')
+        mirror.show_in_editmode = True
+        bpy.ops.object.mode_set(mode='EDIT')
+        before = vcs.viewport.preview_arrays(bpy.context)
+        self.assertGreater(before['vertices'], 6)
+        corners = np.isclose(np.abs(before['triangle_positions'][:, 0]), 1.0)
+        self.assertTrue(np.any(corners & (before['triangle_positions'][:, 0] < 0)))
+
+        self.assertEqual(bpy.ops.mesh.handy_color_adjust(action='GRADIENT', direction=-1,
+                                                        amount=.1, channels='R'), {'FINISHED'})
+        recolored = vcs.viewport.preview_arrays(bpy.context)
+        np.testing.assert_allclose(recolored['triangle_colors'][corners, 0], .9, atol=.004)
+        np.testing.assert_array_equal(recolored['triangle_colors'][~corners],
+                                      before['triangle_colors'][~corners])
+        np.testing.assert_array_equal(recolored['triangle_colors'][:, 1:],
+                                      before['triangle_colors'][:, 1:])
+
+        self.assertEqual(bpy.ops.transform.translate(value=(0, 0, .25)), {'FINISHED'})
+        moved = vcs.viewport.preview_arrays(bpy.context)
+        np.testing.assert_allclose(moved['triangle_positions'][corners, 2], .25)
+        np.testing.assert_array_equal(moved['triangle_positions'][~corners],
+                                      recolored['triangle_positions'][~corners])
+        np.testing.assert_array_equal(moved['triangle_colors'], recolored['triangle_colors'])
+        self.assertEqual(self.obj.mode, 'EDIT')
+
     def test_keymaps_unregister_reregister(self):
         vcs.unregister()
         vcs.register()

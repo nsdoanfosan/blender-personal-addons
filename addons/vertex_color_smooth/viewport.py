@@ -96,7 +96,9 @@ def preview_arrays(context):
     name = obj.data.color_attributes.active_color.name
     depsgraph = context.evaluated_depsgraph_get()
     evaluated = obj.evaluated_get(depsgraph)
-    mesh = evaluated.to_mesh(preserve_all_data_layers=True, depsgraph=depsgraph)
+    # In Edit Mode, use the evaluated mesh shared by the viewport. Requesting
+    # all layers re-evaluates the original mesh and can miss live color and position edits.
+    mesh = evaluated.to_mesh(preserve_all_data_layers=obj.mode != 'EDIT', depsgraph=depsgraph)
     try:
         attr = mesh.color_attributes.get(name)
         if not attr or attr.domain not in {'POINT', 'CORNER'}:

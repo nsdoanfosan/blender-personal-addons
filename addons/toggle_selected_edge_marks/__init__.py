@@ -1,10 +1,10 @@
 bl_info = {
     "name": "Toggle Selected Edge Marks",
     "author": "Custom",
-    "version": (1, 1, 0),
+    "version": (1, 2, 0),
     "blender": (4, 0, 0),
     "category": "Mesh",
-    "description": "Toggle seam, edge bevel weight, and sharpness on selected edges individually",
+    "description": "Toggle seam, bevel weight, and sharpness on selected edges or face region boundaries",
 }
 
 import bpy
@@ -176,6 +176,14 @@ def get_edit_mesh_objects(context):
 
 
 def collect_target_edges(bm):
+    if bm.select_mode == {'FACE'}:
+        # Face selection also selects its internal edges. Use face adjacency instead.
+        return {
+            edge for face in bm.faces if face.select
+            for edge in face.edges
+            if edge.is_boundary or any(not neighbor.select for neighbor in edge.link_faces)
+        }
+
     target_edges = set()
 
     # 선택된 Edge
@@ -192,18 +200,6 @@ def collect_target_edges(bm):
     return target_edges
 
 
-def ensure_bevel_weight_layer(bm):
-    """
-    Blender 4.x / 5.x 기준 Edge Bevel Weight attribute.
-    """
-    layer = bm.edges.layers.float.get("bevel_weight_edge")
-
-    if layer is None:
-        layer = bm.edges.layers.float.new("bevel_weight_edge")
-
-    return layer
-
-
 # ---------------------------------------------------------
 # Operators
 # ---------------------------------------------------------
@@ -211,7 +207,7 @@ def ensure_bevel_weight_layer(bm):
 class MESH_OT_toggle_each_selected_seam(bpy.types.Operator):
     bl_idname = "mesh.toggle_each_selected_seam"
     bl_label = "Toggle Each Selected Seam"
-    bl_description = "Toggle seam uniformly on selected edges or selected face edges"
+    bl_description = "Toggle seam on selected edges or the boundary of selected faces"
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -233,7 +229,7 @@ class MESH_OT_toggle_each_selected_seam(bpy.types.Operator):
                 targets_by_object.append((mesh, bm, target_edges))
 
         if not targets_by_object:
-            self.report({'WARNING'}, "No selected edges or faces")
+            self.report({'WARNING'}, "No target edges in the selection")
             return {'CANCELLED'}
 
         target_value = not all_selected_are_marked
@@ -253,7 +249,7 @@ class MESH_OT_toggle_each_selected_seam(bpy.types.Operator):
 class MESH_OT_toggle_each_selected_edge_bevel_weight(bpy.types.Operator):
     bl_idname = "mesh.toggle_each_selected_edge_bevel_weight"
     bl_label = "Toggle Each Selected Edge Bevel Weight"
-    bl_description = "Toggle edge bevel weight uniformly between 0 and 1"
+    bl_description = "Toggle bevel weight between 0 and 1 on selected edges or the boundary of selected faces"
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -269,19 +265,20 @@ class MESH_OT_toggle_each_selected_edge_bevel_weight(bpy.types.Operator):
             mesh = obj.data
             bm = bmesh.from_edit_mesh(mesh)
 
-            # Bevel weight layer 생성 후 edge를 수집해야 BMEdge reference error를 피할 수 있음
-            bevel_layer = ensure_bevel_weight_layer(bm)
-
-            bm.edges.ensure_lookup_table()
-            bm.faces.ensure_lookup_table()
-
             target_edges = collect_target_edges(bm)
-            if target_edges:
-                all_selected_are_marked = all_selected_are_marked and all(e[bevel_layer] > 0.0 for e in target_edges)
-                targets_by_object.append((mesh, bm, bevel_layer, target_edges))
+            if not target_edges:
+                continue
+
+            bevel_layer = bm.edges.layers.float.get("bevel_weight_edge")
+            if bevel_layer is None:
+                bevel_layer = bm.edges.layers.float.new("bevel_weight_edge")
+                # Adding a custom data layer can invalidate existing BMEdge references.
+                target_edges = collect_target_edges(bm)
+            all_selected_are_marked = all_selected_are_marked and all(e[bevel_layer] > 0.0 for e in target_edges)
+            targets_by_object.append((mesh, bm, bevel_layer, target_edges))
 
         if not targets_by_object:
-            self.report({'WARNING'}, "No selected edges or faces")
+            self.report({'WARNING'}, "No target edges in the selection")
             return {'CANCELLED'}
 
         target_value = 0.0 if all_selected_are_marked else 1.0
@@ -301,7 +298,7 @@ class MESH_OT_toggle_each_selected_edge_bevel_weight(bpy.types.Operator):
 class MESH_OT_toggle_each_selected_sharp(bpy.types.Operator):
     bl_idname = "mesh.toggle_each_selected_sharp"
     bl_label = "Toggle Each Selected Sharp"
-    bl_description = "Toggle sharpness uniformly on selected edges or selected face edges"
+    bl_description = "Toggle sharpness on selected edges or the boundary of selected faces"
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -323,7 +320,7 @@ class MESH_OT_toggle_each_selected_sharp(bpy.types.Operator):
                 targets_by_object.append((mesh, bm, target_edges))
 
         if not targets_by_object:
-            self.report({'WARNING'}, "No selected edges or faces")
+            self.report({'WARNING'}, "No target edges in the selection")
             return {'CANCELLED'}
 
         target_smooth = all_selected_are_marked
